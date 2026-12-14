@@ -88,17 +88,16 @@ impl<V: Eq, A: Ord> Eq for MVReg<V, A> {}
 
 impl<V, A: Ord> ResetRemove<A> for MVReg<V, A> {
     fn reset_remove(&mut self, clock: &VClock<A>) {
-        self.vals = mem::take(&mut self.vals)
-            .into_iter()
-            .filter_map(|(mut val_clock, val)| {
-                val_clock.reset_remove(clock);
-                if val_clock.is_empty() {
-                    None // remove this value from the register
-                } else {
-                    Some((val_clock, val))
-                }
-            })
-            .collect()
+        let vals = mem::take(&mut self.vals);
+        for (mut val_clock, val) in vals {
+            val_clock.reset_remove(clock);
+            if !val_clock.is_empty() {
+                self.apply(Op::Put {
+                    clock: val_clock,
+                    val,
+                });
+            }
+        }
     }
 }
 
