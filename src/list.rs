@@ -257,6 +257,16 @@ impl<T: SerDe, A: Ord + Clone + fmt::Debug> CmRDT for List<T, A> {
     type Validation = crate::DotRange<A>;
 
     fn validate_op(&self, op: &Self::Op) -> Result<(), Self::Validation> {
+        if let Op::Delete { id, .. } = op {
+            let insert_dot: Dot<A> = id.value().clone().into();
+            let seen = self.clock.get(&insert_dot.actor);
+            if insert_dot.counter > seen {
+                return Err(crate::DotRange {
+                    actor: insert_dot.actor,
+                    counter_range: (seen + 1)..(insert_dot.counter + 1),
+                });
+            }
+        }
         self.clock.validate_op(&op.dot())
     }
 
