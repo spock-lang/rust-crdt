@@ -291,3 +291,47 @@ impl<T: SerDe, A: Ord> IntoIterator for List<T, A> {
         self.seq.into_values()
     }
 }
+
+#[cfg(test)]
+mod delete_causal_validation_tests {
+    use super::*;
+
+    #[test]
+    fn delete_validate_op_requires_target_insert_dot() {
+        let mut a: List<char, u8> = List::new();
+        let mut b: List<char, u8> = List::new();
+        let mut c: List<char, u8> = List::new();
+
+        // Replica A inserts 'x'
+        let ins = a.insert_index(0, 'x', 1);
+        a.apply(ins.clone());
+
+        // Replica B receives 'x' and deletes it
+        assert!(b.validate_op(&ins).is_ok());
+        b.apply(ins.clone());
+        let del = b.delete_index(0, 2).expect("element exists on B");
+        b.apply(del.clone());
+
+        // Replica C receives B's delete BEFORE A's insert.
+        // validate_op MUST reject del until A's insert dot is present;
+        // otherwise C drops del as a no-op and later permanently resurrects 'x'.
+        assert!(
+            c.validate_op(&del).is_err(),
+            "List::validate_op accepted Op::Delete before target Op::Insert was observed"
+        );
+
+        // Once C applies A's insert, del validates and all replicas converge to empty.
+        assert!(c.validate_op(&ins).is_ok());
+        c.apply(ins);
+        assert!(c.validate_op(&del).is_ok());
+        c.apply(del.clone());
+
+        assert!(a.validate_op(&del).is_ok());
+        a.apply(del);
+
+        assert!(a.is_empty());
+        assert!(b.is_empty());
+        assert!(c.is_empty());
+    }
+}
+
