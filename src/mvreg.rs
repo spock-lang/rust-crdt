@@ -225,3 +225,64 @@ impl<V, A: Ord + Clone + Debug> MVReg<V, A> {
             })
     }
 }
+
+#[cfg(test)]
+mod reset_remove_dedup_tests {
+    use super::*;
+    use crate::Dot;
+
+    #[test]
+    fn reset_remove_does_not_create_duplicate_clocks_or_panic_eq() {
+        let mut reg: MVReg<u8, u8> = MVReg::new();
+
+        // Two concurrent writes sharing an ancestor dot (0, 1):
+        // ({0:1, 1:1}, 5) and ({0:1, 2:1}, 5)
+        let mut c1 = VClock::new();
+        c1.apply(Dot::new(0, 1));
+        c1.apply(Dot::new(1, 1));
+        let mut c2 = VClock::new();
+        c2.apply(Dot::new(0, 1));
+        c2.apply(Dot::new(2, 1));
+
+        reg.apply(Op::Put { clock: c1, val: 5 });
+        reg.apply(Op::Put { clock: c2, val: 5 });
+
+        // reset_remove strips {1:1, 2:1} (as happens during Map::rm / Map::merge)
+        let mut rm = VClock::new();
+        rm.apply(Dot::new(1, 1));
+        rm.apply(Dot::new(2, 1));
+        reg.reset_remove(&rm);
+
+        // Reflexivity of Eq must NOT panic at src/mvreg.rs:72 (left: 2, right: 1)
+        assert_eq!(reg, reg);
+        // Must not retain duplicate phantom values for the same collapsed clock
+        assert_eq!(reg.read().val, vec![5]);
+    }
+
+    #[test]
+    fn reset_remove_drops_newly_dominated_entries() {
+        let mut reg: MVReg<u8, u8> = MVReg::new();
+
+        // ({0:1, 1:1}, 1) and ({0:1, 2:1, 3:1}, 2) are concurrent before reset_remove
+        let mut c1 = VClock::new();
+        c1.apply(Dot::new(0, 1));
+        c1.apply(Dot::new(1, 1));
+        let mut c2 = VClock::new();
+        c2.apply(Dot::new(0, 1));
+        c2.apply(Dot::new(2, 1));
+        c2.apply(Dot::new(3, 1));
+
+        reg.apply(Op::Put { clock: c1, val: 1 });
+        reg.apply(Op::Put { clock: c2, val: 2 });
+
+        // Removing {1:1, 2:1} makes c1 = {0:1} strictly dominated by c2 = {0:1, 3:1}
+        let mut rm = VClock::new();
+        rm.apply(Dot::new(1, 1));
+        rm.apply(Dot::new(2, 1));
+        reg.reset_remove(&rm);
+
+        assert_eq!(reg, reg);
+        assert_eq!(reg.read().val, vec![2]);
+    }
+}
+
